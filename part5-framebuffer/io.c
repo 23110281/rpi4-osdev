@@ -6,7 +6,10 @@ enum {
     GPFSEL0         = PERIPHERAL_BASE + 0x200000,
     GPSET0          = PERIPHERAL_BASE + 0x20001C,
     GPCLR0          = PERIPHERAL_BASE + 0x200028,
-    GPPUPPDN0       = PERIPHERAL_BASE + 0x2000E4
+    // older bcm2835 style pull-up/down registers
+    GPPUD           = PERIPHERAL_BASE + 0x200094,
+    GPPUDCLK0       = PERIPHERAL_BASE + 0x200098,
+    GPPUDCLK1       = PERIPHERAL_BASE + 0x20009C
 };
 
 enum {
@@ -18,8 +21,8 @@ enum {
 
 enum {
     Pull_None = 0,
-    Pull_Down = 2,
-    Pull_Up = 1
+    Pull_Down = 1,
+    Pull_Up = 2
 };
 
 void mmio_write(long reg, unsigned int val) { *(volatile unsigned int *)reg = val; }
@@ -45,7 +48,31 @@ unsigned int gpio_call(unsigned int pin_number, unsigned int value, unsigned int
 
 unsigned int gpio_set     (unsigned int pin_number, unsigned int value) { return gpio_call(pin_number, value, GPSET0, 1, GPIO_MAX_PIN); }
 unsigned int gpio_clear   (unsigned int pin_number, unsigned int value) { return gpio_call(pin_number, value, GPCLR0, 1, GPIO_MAX_PIN); }
-unsigned int gpio_pull    (unsigned int pin_number, unsigned int value) { return gpio_call(pin_number, value, GPPUPPDN0, 2, GPIO_MAX_PIN); }
+unsigned int gpio_pull    (unsigned int pin_number, unsigned int value) {
+    if (pin_number > GPIO_MAX_PIN) return 0;
+    if (value > 2) return 0; /* only 0/1/2 supported */
+
+    mmio_write(GPPUD, value);
+
+    for (volatile int i = 0; i < 150; i++) { asm volatile("nop"); }
+
+    if (pin_number < 32) {
+        mmio_write(GPPUDCLK0, (1u << pin_number));
+    } else {
+        mmio_write(GPPUDCLK1, (1u << (pin_number - 32)));
+    }
+
+    for (volatile int i = 0; i < 150; i++) { asm volatile("nop"); }
+
+    mmio_write(GPPUD, 0);
+    if (pin_number < 32) {
+        mmio_write(GPPUDCLK0, 0);
+    } else {
+        mmio_write(GPPUDCLK1, 0);
+    }
+
+    return 1;
+}
 unsigned int gpio_function(unsigned int pin_number, unsigned int value) { return gpio_call(pin_number, value, GPFSEL0, 3, GPIO_MAX_PIN); }
 
 void gpio_useAsAlt3(unsigned int pin_number) {
@@ -88,7 +115,8 @@ enum {
     AUX_MU_CNTL_REG = AUX_BASE + 96,
     AUX_MU_STAT_REG = AUX_BASE + 100,
     AUX_MU_BAUD_REG = AUX_BASE + 104,
-    AUX_UART_CLOCK  = 500000000,
+    /* Pi 3 family core clock around 250MHz */
+    AUX_UART_CLOCK  = 250000000,
     UART_MAX_QUEUE  = 16 * 1024
 };
 
